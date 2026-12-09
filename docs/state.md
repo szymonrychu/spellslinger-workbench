@@ -1,32 +1,42 @@
 # Spellslinger - current state
 
-Date: 2026-11-10 (T-57 phase 2). Sources: phase-1 discovery (`docs/discovery.md`, read-only cluster, Grafana and
-forge inspection on 2026-11-07), the repo map built the same day, and the submodules in `code/`. Live numbers
-below are from 2026-11-07 unless dated otherwise; nothing was re-measured on the cluster for this document.
+Date: 2026-12-09 (S-297 reduction). Sources: phase-1 discovery (`docs/discovery.md`, 2026-11-07), the submodules in
+`code/`, and the S-297 reduction facts verified on 2026-12-09. Sections 4 and 5 and parts of 2 and 3 are older
+numbers, marked where dated.
 
 ## 1. What runs today
 
-Namespace `spellslinger-development` (age about 185 days), deployed by `code/spellslinger-helmfile` from
-semver images in the private Harbor registry. All in-house services are Go; the web front ends are React.
+Namespace `spellslinger-development`, deployed by `code/spellslinger-helmfile` from semver images in the private
+Harbor registry. All in-house services are Go.
 
 | Component | Repo | Deployed | Role |
 |---|---|---|---|
-| cards | spellslinger-cards | 0.9.2 | card DB API; nightly `cards-ingestion` from Scryfall |
-| identity | spellslinger-identity | 0.6.1 | users and identity |
-| knowledge | spellslinger-knowledge | 0.19.1 | Comprehensive Rules, rulings, wiki, decks, embeddings; 8 worker CronJobs |
-| statistics | spellslinger-statistics | 0.21.0 | tournament data; scrapers (mtgtop8, topdeck, magicgg, videre, mtgocache; melee and mtgdecks suspended) |
-| synergy-api | spellslinger-synergy-api | 0.21.2 | synergy and deck evaluation heuristics; `synergy-api-worker` every 15 min |
-| reveries | spellslinger-reveries | 0.1.4 | curated MTG knowledge |
-| codex | spellslinger-codex | 1.3.1 | React SPA (web UI) |
-| golang / react repo seeds | spellslinger-*-repo-seed | 0.2.1 / 0.1.0 | service templates, deployed as probes |
-| MCP server | spellslinger-cli (`sscli mcp`) | sscli 0.5.1 | the MCP endpoint, HTTP on :8080/mcp, Keycloak client credentials |
+| cards | spellslinger-cards | 0.10.0 | card DB API; Scryfall ingestion CronJob; image endpoints 307-redirect to Scryfall (RGW `card_image/` cache deleted, about 339 GiB) |
+| identity | spellslinger-identity | running | users and identity |
+| statistics | spellslinger-statistics | 0.22.2 | tournament data; scrapers |
+| synergy-api | spellslinger-synergy-api | 0.24.0 | synergy and deck evaluation; `synergy-api-worker` CronJob; no reveries or knowledge dependency |
+| MCP server | spellslinger-cli (`sscli mcp`) | sscli 0.8.0 | spellslinger-mcp-http; knowledge_search, reveries_* and chat_* tools removed |
 | llm-queue | spellslinger-llm-queue | 0.2.0 (ns `ai`) | LLM task queue |
-| LightRAG x2, Neo4j x2 | spellslinger-lightrag (charts) / upstream images | lightrag v1.4.16, neo4j 5.26.0 | graph RAG stores |
-| 7 CNPG Postgres clusters | spellslinger-helmfile | PG 15/16, 1 instance each | one per service |
+| CNPG Postgres clusters | spellslinger-helmfile | PG 15/16, 1 instance each | databases of the kept services |
 
-Not deployed: `spellslinger-mcp` (archived 2026-05-18, superseded by `sscli mcp`; this resolves the repo-map's
-"mcp 0.7.2 vs sscli 0.5.1" gap), `spellslinger-deckbuilder` (Claude Code plugin, consumer of the MCP),
-`spellslinger-docs`, `spellslinger-login` (Keycloak theme image).
+Removed from `spellslinger-development` on 2026-12-09:
+
+- flaresolverr, spellslinger-codex, oauth2-proxy-external (development ingress),
+  spellslinger-golang-repo-seed (+ harbor-probe CronJob), spellslinger-react-repo-seed (helmfile#7, applied).
+- spellslinger-reveries + its database, lightrag and neo4j (helmfile#8, applied).
+- spellslinger-knowledge (+ database, worker CronJobs), spellslinger-lightrag (+ database), spellslinger-neo4j
+  (helmfile#9 merged 6e494b6; the uninstall is pending an infra apply after a pg_dump of the knowledge DB).
+
+Knowledge corpora (Comprehensive Rules + diffs, MTG wiki, YouTube) moved to any-rag (the any-rag service, ns
+`rag`), collections `mtg-rules`, `mtg-wiki`, `mtg-youtube`; agents query them through the any-rag MCP. The play-mtg
+website (play-magic) lives in ns `mtg-engine`.
+
+CI: GitHub Actions in cards, cli, knowledge and synergy-api. Tests run on ubuntu-latest; release runs on tag X.Y.Z on
+an in-cluster self-hosted runner (`runs-on: spellslinger-ci`) pushing images to the private Harbor containers project
+and charts to the Harbor charts OCI repository.
+
+Not deployed: `spellslinger-mcp` (archived 2026-05-18, superseded by `sscli mcp`), `spellslinger-deckbuilder`
+(Claude Code plugin, consumer of the MCP), `spellslinger-docs`, `spellslinger-login` (Keycloak theme image).
 
 There is **no rules engine in spellslinger**. The rules work lives in `code/magic-cards-model` (Python, pydantic),
 deployed separately as `mtg-stack` (magic-cards-model-api, sha-tagged image) in namespace `mtg-engine`. It consumes
@@ -41,38 +51,33 @@ the spellslinger MCP for rules lookups during development. See `docs/maturity-co
   in-cluster traffic bypasses the ingress.
 - Web/API ingress over 14 days: synergy-api 394x 200, statistics 35, cards 5, oauth2-proxy about 1046 redirects.
   Light, single-user load.
-- Storage: LightRAG DB PVC at 73% of 5Gi (highest); others under 25%.
+- Storage (2026-11-07): LightRAG DB PVC at 73% of 5Gi; removed on 2026-12-09.
 
-## 3. Stability challenges (evidenced 2026-11-07)
+## 3. Stability challenges (2026-12-09)
 
-1. synergy-api-worker OOMKilled every run at the 1Gi limit. Fixed in source on 2026-11-10: spellslinger-helmfile #1
-   and spellslinger-synergy-api #1 merged (512Mi request, 2Gi limit); submodule pointers bumped in this branch.
-   Not yet verified on the cluster after a sync.
-2. `cards-ingestion` has not succeeded since 2026-08-24; the card DB is stale, a likely cause of the "unresolved card
-   name" flood in synergy.
-3. knowledge-worker-deck OOMKilled at 512Mi, no success since 2026-08-24 (loads about 196k decks into memory).
+1. synergy-api-worker OOMKilled at the 1Gi limit: done, limit raised to 2Gi (helmfile #1, synergy-api #1).
+2. `cards-ingestion` stale since 2026-08-24: fixed by cards 0.10.0, which dropped the image phases.
+3. Removed with their services (2026-12-09): knowledge-worker-deck and knowledge-worker-enrich problems, the
+   reveries/LightRAG/Neo4j restarts and stores, the oauth2-proxy ingress, and the codex front end.
 4. statistics-worker-magicgg has never succeeded (Keycloak token fetch times out through the gluetun VPN proxy);
-   melee and mtgdecks scrapers suspended.
-5. knowledge-worker-enrich retires rows at the retry cap every 15 minutes.
-6. No backups: 7 single-instance CNPG clusters without backup spec, Neo4j PVCs unbacked.
-7. Restarts in 14 days: mcp-http 18 (14 distinct pods), synergy-api 12, reveries-lightrag 9; single replicas, no PDB.
-   An MCP restart drops in-flight agent tool calls.
-8. Start-up ordering: services crash once at reschedule until their databases are up.
-9. No resource limits on most Deployments; 15 of 23 pods on node `nas-d0w363i` (nodeSelector pins).
-10. Drift: `spellslinger-llm-queue-database` Helm release failed since 2026-10-19; cli `Chart.yaml` 0.1.1 vs tag
-    0.5.1; Neo4j community and LightRAG pinned to old versions; no renovate coverage.
-11. Observability: no MCP request logs or metrics.
+   melee and mtgdecks scrapers suspended (2026-11-07 evidence).
+5. No backups: single-instance CNPG clusters without backup spec (2026-11-07 evidence). A pg_dump of the knowledge
+   DB is required before the pending uninstall.
+6. Single replica MCP, no PDB; an MCP restart drops in-flight agent tool calls.
+7. Start-up ordering: services crash once at reschedule until their databases are up.
+8. Drift: `spellslinger-llm-queue-database` Helm release failed since 2026-10-19; no renovate coverage.
+9. Observability: no MCP request logs or metrics.
 
 ## 4. Code and activity snapshot
 
 All 17 spellslinger repos have a single author. Feature work ran 2026-05-06 to 2026-08-25; every main HEAD since
 is the docs-only workbench-flow commit of 2026-09-21 (plus today's two memory fixes). Biggest repos by Go/TS LOC:
 synergy-api 27.9k, statistics 26.6k, knowledge 25.9k, deckbuilder 15.5k (Python), cli 12.4k, cards 11.4k.
-CI is GitLab (`.gitlab-ci.yml`); there are no GitHub Actions in these repos. No repo carries a LICENSE file.
+CI was GitLab at that time; it is GitHub Actions now (section 1). No repo carries a LICENSE file.
 
-## 5. Open items carried from phase 1
+## 5. Open items
 
-- Verify the synergy worker after the next helmfile sync.
-- Re-run cards ingestion and fix its retry on a down API; fix knowledge-worker-deck streaming.
-- Enable CNPG backups and a Neo4j backup; fix the failed llm-queue database release.
+- Run the infra apply that uninstalls knowledge, its lightrag and neo4j, after a pg_dump of the knowledge DB.
+- Verify the synergy worker at 2Gi on the cluster.
+- Enable CNPG backups; fix the failed llm-queue database release.
 - Add request metrics and logs to `sscli mcp`; consider 2 replicas plus a PDB for mcp-http.

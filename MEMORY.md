@@ -27,3 +27,11 @@ code/ironsmith (Chiplis/ironsmith) is about 2.6 GB (a depth-1 clone filled the 2
 registered as a gitlink pinned to 0596688958475ac5cae99d6264af0a4afce944cb with `update = none` and no
 `branch`, so init and refresh never touch it. Read-only third-party reference: never edit, never update the pin
 without the user.
+
+## 2026-12-09 S-297 reduction state
+
+docs/state.md refreshed to the reduced platform (removed: flaresolverr, codex, oauth2-proxy-external, repo seeds,
+reveries, knowledge, lightrag, neo4j; knowledge corpora in any-rag). cards-ingestion fixed by cards 0.10.0;
+synergy worker 2Gi done. Helmfile pointer bumped to 6e494b6 (helmfile#9; uninstall pending infra apply). The AGENTS.md
+"State of spellslinger" block is not generated from plugins/workbench/rules, so it was left alone. Pointers
+code/magic-cards-model and code/spellslinger-cards were dirty and deliberately not staged.
